@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -10,7 +11,13 @@ import soundboard_generator
 from logger_config import bot_logger
 
 from .. import settings
+from ..db import get_top_sounds
 from ..soundboard_uploads import download_sound_from_url
+
+DEFAULT_TOP_SOUNDS_LIMIT = 10
+MAX_TOP_SOUNDS_LIMIT = 25
+USER_MENTION_RE = re.compile(r"^<@!?(\d+)>$")
+LEADERBOARD_MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 
 
 def _format_sound_choices(available_sounds):
@@ -86,6 +93,81 @@ def _parse_special_duration(name, option):
         return None, f"Invalid option. Usage: `{usage}`"
 
     return duration_key, None
+
+
+def _parse_int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_user_target(target):
+    mention_match = USER_MENTION_RE.match(target.strip())
+    if mention_match:
+        return None, mention_match.group(1), None
+
+    username = target.strip().lstrip("@")
+    if not username:
+        return None, None, "Please provide a valid username. Usage: `%topsounds [username] [limit]`"
+    return username, None, None
+
+
+def _parse_top_sounds_args(arg1, arg2):
+    if arg1 is None and arg2 is None:
+        return None, None, DEFAULT_TOP_SOUNDS_LIMIT, None
+
+    if arg2 is None:
+        limit_value = _parse_int(arg1)
+        if limit_value is not None:
+            if limit_value < 1 or limit_value > MAX_TOP_SOUNDS_LIMIT:
+                return (
+                    None,
+                    None,
+                    None,
+                    f"Limit must be between 1 and {MAX_TOP_SOUNDS_LIMIT}. Usage: `%topsounds [username] [limit]`",
+                )
+            return None, None, limit_value, None
+        username, user_id, error = _parse_user_target(arg1)
+        return username, user_id, DEFAULT_TOP_SOUNDS_LIMIT, error
+
+    limit_value = _parse_int(arg2)
+    target_arg = arg1
+    if limit_value is None:
+        arg1_int = _parse_int(arg1)
+        if arg1_int is not None:
+            limit_value = arg1_int
+            target_arg = arg2
+        else:
+            return (
+                None,
+                None,
+                None,
+                f"Please provide a number between 1 and {MAX_TOP_SOUNDS_LIMIT} for the limit. Usage: `%topsounds [username] [limit]`",
+            )
+
+    if limit_value < 1 or limit_value > MAX_TOP_SOUNDS_LIMIT:
+        return (
+            None,
+            None,
+            None,
+            f"Limit must be between 1 and {MAX_TOP_SOUNDS_LIMIT}. Usage: `%topsounds [username] [limit]`",
+        )
+
+    username, user_id, error = _parse_user_target(target_arg)
+    return username, user_id, limit_value, error
+
+
+def _resolve_target_label(ctx, username, user_id):
+    if username is not None:
+        return username
+    if user_id is not None:
+        message = getattr(ctx, "message", None)
+        for mentioned in getattr(message, "mentions", ()) or ():
+            if str(mentioned.id) == user_id:
+                return mentioned.name
+        return f"user {user_id}"
+    return None
 
 
 def register_soundboard_commands(bot, state):
@@ -296,6 +378,81 @@ def register_soundboard_commands(bot, state):
 
         bot_logger.info(f"Command %listsounds: Returning {len(available_sounds)} sounds")
         await ctx.send(f"Available sounds: {', '.join(available_sounds)}\n*Special: all, seq*")
+
+    @bot.command(
+        name="topsounds",
+        aliases=["leaderboard", "lb"],
+        help="Show a leaderboard of the most played soundboard sounds in this server. Usage: %topsounds [username] [limit]",
+    )
+    async def top_sounds(ctx, arg1: str = None, arg2: str = None):
+        channel_name = ctx.channel.name if ctx.channel else "DM"
+        guild_name = ctx.guild.name if ctx.guild else "DM"
+        bot_logger.info(
+            f"Command: %topsounds | User: {ctx.author.name} ({ctx.author.id}) | "
+            f"Guild: {guild_name} | Channel: {channel_name} | Args: '{arg1}', '{arg2}'"
+        )
+
+        if ctx.guild is None:
+            ctx.command_succeeded = False
+            bot_logger.info("Command %topsounds rejected: Command invoked outside a server")
+            await ctx.send("This command can only be used in a server.")
+            return
+
+        username, user_id, parsed_limit, error = _parse_top_sounds_args(arg1, arg2)
+        if error:
+            ctx.command_succeeded = False
+            bot_logger.info(f"Command %topsounds rejected: Invalid args '{arg1}', '{arg2}'")
+            await ctx.send(error)
+            return
+
+        try:
+            leaderboard = await get_top_sounds(
+                str(ctx.guild.id),
+                parsed_limit,
+                username=username,
+                user_id=user_id,
+            )
+        except Exception as exc:
+            ctx.command_succeeded = False
+            bot_logger.error(f"Command %topsounds: Error querying top sounds: {exc}")
+            await ctx.send("An error occurred while loading the soundboard leaderboard.")
+            return
+
+        target_label = _resolve_target_label(ctx, username, user_id)
+        if target_label:
+            title = f"🏆 Top Soundboard Sounds for {target_label} 🏆"
+            footer_text = f"Based on succeeded soundboard plays by {target_label} in {ctx.guild.name}."
+        else:
+            title = "🏆 Top Soundboard Sounds 🏆"
+            footer_text = f"Based on succeeded soundboard plays in {ctx.guild.name}."
+
+        if not leaderboard:
+            bot_logger.info(
+                f"Command %topsounds: No soundboard plays recorded yet for guild {ctx.guild.id}"
+                + (f" (user='{target_label}')" if target_label else "")
+            )
+            if target_label:
+                safe_target = discord.utils.escape_markdown(target_label)
+                description = f"No soundboard plays have been recorded for **{safe_target}** in this server yet."
+            else:
+                description = "No soundboard plays have been recorded in this server yet."
+        else:
+            lines = []
+            for rank, (sound_name, play_count) in enumerate(leaderboard, start=1):
+                prefix = LEADERBOARD_MEDALS.get(rank, f"{rank}.")
+                play_label = "play" if play_count == 1 else "plays"
+                display_name = discord.utils.escape_markdown(sound_name)
+                lines.append(f"{prefix} **{display_name}**: **{play_count}** {play_label}")
+            description = "\n".join(lines)
+            bot_logger.info(f"Command %topsounds: Returning {len(leaderboard)} sounds for guild {ctx.guild.id}")
+
+        embed = discord.Embed(
+            title=title,
+            description=description,
+            color=discord.Color.gold(),
+        )
+        embed.set_footer(text=footer_text)
+        await ctx.send(embed=embed)
 
     @bot.command(name="deletesound", aliases=["rmsound"], help="Delete a sound from the soundboard (admin only). Usage: %deletesound <sound_name> or %rmsound <sound_name>")
     async def delete_sound(ctx, name: str):

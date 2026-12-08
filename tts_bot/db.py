@@ -50,6 +50,7 @@ CREATE INDEX IF NOT EXISTS idx_command_logs_timestamp ON command_logs (timestamp
 CREATE INDEX IF NOT EXISTS idx_command_logs_cmd_arg   ON command_logs (command, argument);
 CREATE INDEX IF NOT EXISTS idx_command_logs_user      ON command_logs (user_id, timestamp);
 CREATE INDEX IF NOT EXISTS idx_command_logs_guild     ON command_logs (guild_id, timestamp);
+CREATE INDEX IF NOT EXISTS idx_command_logs_guild_cmd ON command_logs (guild_id, command, succeeded, argument);
 
 CREATE INDEX IF NOT EXISTS idx_voice_events_timestamp ON voice_events (timestamp);
 CREATE INDEX IF NOT EXISTS idx_voice_events_user      ON voice_events (user_id, timestamp);
@@ -254,3 +255,73 @@ async def log_voice_event(
         )
     except Exception as exc:
         bot_logger.error(f"Failed to log voice event to SQLite: {exc}")
+
+
+def query_top_sounds(
+    guild_id: str,
+    limit: int = 10,
+    *,
+    username: str | None = None,
+    user_id: str | None = None,
+    db_path: Path | None = None,
+) -> list[tuple[str, int]]:
+    """Return top succeeded soundboard sounds for a guild (optionally filtered by user)."""
+    if not guild_id or limit <= 0:
+        return []
+
+    conditions = [
+        "command = 'soundboard'",
+        "succeeded = 1",
+        "guild_id = ?",
+        "argument IS NOT NULL",
+        "argument != ''",
+    ]
+    params: list[object] = [str(guild_id)]
+
+    if user_id is not None:
+        conditions.append("user_id = ?")
+        params.append(str(user_id))
+    elif username is not None:
+        cleaned_username = username.strip()
+        if not cleaned_username:
+            return []
+        conditions.append("LOWER(username) = LOWER(?)")
+        params.append(cleaned_username)
+
+    params.append(limit)
+    where_clause = " AND ".join(conditions)
+
+    resolved_path = _resolve_db_path(db_path)
+    with _connect(resolved_path) as conn:
+        rows = conn.execute(
+            f"""
+            SELECT argument, COUNT(*) AS play_count
+            FROM command_logs
+            WHERE {where_clause}
+            GROUP BY argument
+            ORDER BY play_count DESC, argument ASC
+            LIMIT ?
+            """,
+            tuple(params),
+        ).fetchall()
+
+    return [(row[0], row[1]) for row in rows]
+
+
+async def get_top_sounds(
+    guild_id: str,
+    limit: int = 10,
+    *,
+    username: str | None = None,
+    user_id: str | None = None,
+    db_path: Path | None = None,
+) -> list[tuple[str, int]]:
+    """Asynchronously fetch the soundboard play-count leaderboard for a guild."""
+    return await asyncio.to_thread(
+        query_top_sounds,
+        guild_id,
+        limit,
+        username=username,
+        user_id=user_id,
+        db_path=db_path,
+    )

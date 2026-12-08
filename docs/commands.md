@@ -10,6 +10,7 @@ The bot uses `%` as its command prefix. Most playback commands require you to be
 | `%sb all [seconds\|full]` | Plays a generated clip using all available sounds (supports tenths of a second down to `0.1`; rounded to nearest `0.1`s). |
 | `%sb seq [seconds\|full]` | Plays a generated sequence of available sounds (supports tenths of a second down to `0.1`; rounded to nearest `0.1`s). |
 | `%listsounds` or `%ls` | Lists saved sounds, plus the special `all` and `seq` modes. |
+| `%topsounds [username] [limit]` (aliases: `%leaderboard`, `%lb`) | Shows a leaderboard of the most played soundboard sounds in the current server, optionally filtered to a username (default 10, max 25). |
 | `%addsound <name> [url]` or `%upload <name> [url]` | Adds a sound from an attachment or URL. |
 | `%deletesound <name>` or `%rmsound <name>` | Deletes a sound. Requires administrator permissions. |
 | `%stop` or `%skip` | Stops the currently playing audio. |
