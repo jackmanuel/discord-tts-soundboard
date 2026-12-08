@@ -10,7 +10,7 @@ from . import settings
 async def play_user_sound(member, channel, sound_type, state):
     user_id = str(member.id)
     if user_id not in state.user_sounds or sound_type not in state.user_sounds[user_id]:
-        return
+        return None
 
     sound_name = state.user_sounds[user_id][sound_type]
     filepath = settings.SOUNDBOARD_DIR / f"{sound_name}.opus"
@@ -22,7 +22,7 @@ async def play_user_sound(member, channel, sound_type, state):
 
     if not filepath.exists():
         bot_logger.warning(f"Sound file not found: {filepath}")
-        return
+        return None
 
     try:
         if state.voice_client is None or not state.voice_client.is_connected():
@@ -37,5 +37,7 @@ async def play_user_sound(member, channel, sound_type, state):
             await asyncio.sleep(0.5)
 
         bot_logger.info(f"Finished playing '{sound_name}' for user {member.name}")
+        return sound_name
     except Exception as exc:
         bot_logger.error(f"Error playing user sound: {exc}")
+        return None

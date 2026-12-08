@@ -24,6 +24,7 @@ def register_tts_commands(bot, state, args):
         try:
             config = describe_llm_config()
         except LLMConfigurationError as exc:
+            ctx.command_succeeded = False
             await ctx.send(f"LLM configuration error: {exc}")
             return
 
@@ -43,12 +44,15 @@ def register_tts_commands(bot, state, args):
             lines[-1] = "Endpoint check: ok"
             await status_message.edit(content="\n".join(lines))
         except LLMConfigurationError as exc:
+            ctx.command_succeeded = False
             lines[-1] = f"Endpoint check: configuration error ({exc})"
             await status_message.edit(content="\n".join(lines))
         except requests.exceptions.RequestException as exc:
+            ctx.command_succeeded = False
             lines[-1] = f"Endpoint check: failed ({exc})"
             await status_message.edit(content="\n".join(lines))
         except Exception as exc:
+            ctx.command_succeeded = False
             lines[-1] = f"Endpoint check: failed ({exc})"
             await status_message.edit(content="\n".join(lines))
 
@@ -62,11 +66,13 @@ def register_tts_commands(bot, state, args):
         )
 
         if not ctx.author.voice:
+            ctx.command_succeeded = False
             bot_logger.info(f"Command %ask rejected: User {ctx.author.name} not in voice channel")
             await ctx.send("You are not connected to a voice channel.")
             return
 
         if args.no_tts:
+            ctx.command_succeeded = False
             bot_logger.info("Command %ask rejected: TTS disabled")
             await ctx.send("Error: Bot currently has TTS disabled.")
             return
@@ -87,10 +93,13 @@ def register_tts_commands(bot, state, args):
             await state.request_queue.put((ctx, llm_response))
             await ctx.send(f"Sent to LLM: '{text}'")
         except LLMConfigurationError as exc:
+            ctx.command_succeeded = False
             await ctx.send(f"LLM configuration error: {exc}")
         except requests.exceptions.RequestException as exc:
+            ctx.command_succeeded = False
             await ctx.send(f"Error contacting LLM API: {exc}")
         except Exception as exc:
+            ctx.command_succeeded = False
             await ctx.send(f"An error occurred: {exc}")
 
     @bot.command(name="say", help="Convert text to speech and play it in the voice channel. Usage: %say <text>")
@@ -104,11 +113,13 @@ def register_tts_commands(bot, state, args):
         )
 
         if not ctx.author.voice:
+            ctx.command_succeeded = False
             bot_logger.info(f"Command %say rejected: User {ctx.author.name} not in voice channel")
             await ctx.send("You are not connected to a voice channel.")
             return
 
         if args.no_tts:
+            ctx.command_succeeded = False
             bot_logger.info("Command %say rejected: TTS disabled")
             await ctx.send("Error: Bot currently has TTS disabled.")
             return
@@ -131,6 +142,7 @@ def register_tts_commands(bot, state, args):
             bot_logger.info(f"Command %stop: Audio stopped by {ctx.author.name}")
             await ctx.send("Audio stopped.")
         else:
+            ctx.command_succeeded = False
             bot_logger.info("Command %stop: No audio playing")
             await ctx.send("No audio is currently playing.")
 
@@ -145,16 +157,19 @@ def register_tts_commands(bot, state, args):
         )
 
         if not ctx.author.voice:
+            ctx.command_succeeded = False
             bot_logger.info(f"Command %replay rejected: User {ctx.author.name} not in voice channel")
             await ctx.send("You are not connected to a voice channel.")
             return
 
         if args.no_tts:
+            ctx.command_succeeded = False
             bot_logger.info("Command %replay rejected: TTS disabled")
             await ctx.send("Error: Bot currently has TTS disabled.")
             return
 
         if not state.last_tts_file or not os.path.exists(state.last_tts_file):
+            ctx.command_succeeded = False
             bot_logger.info("Command %replay rejected: No TTS file available")
             await ctx.send("No TTS audio file has been played yet or the file is no longer available.")
             return
@@ -171,5 +186,6 @@ def register_tts_commands(bot, state, args):
             bot_logger.info(f"Command %replay: Successfully replayed TTS for {ctx.author.name}")
             await ctx.send("Replayed the most recent TTS audio.")
         except Exception as exc:
+            ctx.command_succeeded = False
             bot_logger.error(f"Command %replay: Error for {ctx.author.name}: {exc}")
             await ctx.send(f"An error occurred: {exc}")

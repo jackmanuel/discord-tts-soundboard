@@ -63,6 +63,7 @@ async def _set_user_sound(ctx, name, sound_type, state):
     )
 
     if not name:
+        ctx.command_succeeded = False
         bot_logger.info(f"Command %{command_name} rejected: No sound name provided")
         await ctx.send(f"Please provide a sound name. Usage: `%{command_name} <sound_name>`")
         return
@@ -70,11 +71,13 @@ async def _set_user_sound(ctx, name, sound_type, state):
     try:
         available_sounds = soundboard_generator.get_real_sound_names()
     except Exception:
+        ctx.command_succeeded = False
         bot_logger.warning(f"Command %{command_name}: Soundboard directory not found")
         await ctx.send("Soundboard directory not found.")
         return
 
     if name not in available_sounds:
+        ctx.command_succeeded = False
         bot_logger.info(f"Command %{command_name} rejected: Invalid sound '{name}'")
         await ctx.send(f"Invalid sound. Choose from: {_format_sound_choices(available_sounds)}")
         return
@@ -109,5 +112,6 @@ async def _unset_user_sound(ctx, sound_type, state):
         )
         await ctx.send(f"Your {sound_type} sound has been removed.")
     else:
+        ctx.command_succeeded = False
         bot_logger.info(f"Command %{command_name}: User {ctx.author.name} has no {sound_type} sound set")
         await ctx.send(f"You don't have a {sound_type} sound set.")

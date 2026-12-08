@@ -1,9 +1,12 @@
 import asyncio
 
+from discord.ext import commands
+
 from logger_config import bot_logger
 
 from . import settings
 from .audio import empty_channel_timeout
+from .db import log_command, log_voice_event, utc_now_iso
 from .user_sounds import play_user_sound
 
 
@@ -13,6 +16,28 @@ def register_events(bot, state, args, initialize_tts, start_background_tasks):
         bot_logger.info(f"Logged in as {bot.user.name}")
         await initialize_tts(state, args)
         start_background_tasks(bot, state)
+
+    @bot.event
+    async def on_command(ctx):
+        ctx.command_timestamp = utc_now_iso()
+        ctx.command_succeeded = True
+
+    @bot.event
+    async def on_command_completion(ctx):
+        await log_command(ctx, succeeded=getattr(ctx, "command_succeeded", True))
+
+    @bot.event
+    async def on_command_error(ctx, error):
+        if isinstance(error, commands.CommandNotFound):
+            return
+
+        if ctx.command is not None:
+            await log_command(ctx, succeeded=False)
+
+        if isinstance(error, commands.UserInputError):
+            bot_logger.info(f"Command %{ctx.invoked_with} rejected: {error}")
+        else:
+            bot_logger.error(f"Unhandled error in command %{ctx.invoked_with}: {error}")
 
     @bot.event
     async def on_voice_state_update(member, before, after):
@@ -40,7 +65,23 @@ def register_events(bot, state, args, initialize_tts, start_background_tasks):
             return
 
         if before.channel is None and after.channel is not None:
+            event_time = utc_now_iso()
             await asyncio.sleep(settings.JOIN_SOUND_DELAY_SECONDS)
-            await play_user_sound(member, after.channel, "join", state)
+            sound_played = await play_user_sound(member, after.channel, "join", state)
+            await log_voice_event(
+                member,
+                after.channel,
+                "join",
+                sound_played=sound_played,
+                timestamp=event_time,
+            )
         elif before.channel is not None and after.channel is None:
-            await play_user_sound(member, before.channel, "leave", state)
+            event_time = utc_now_iso()
+            sound_played = await play_user_sound(member, before.channel, "leave", state)
+            await log_voice_event(
+                member,
+                before.channel,
+                "leave",
+                sound_played=sound_played,
+                timestamp=event_time,
+            )

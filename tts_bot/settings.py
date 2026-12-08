@@ -8,6 +8,7 @@ load_dotenv()
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / os.getenv("DATA_DIR", "data")
+DB_PATH = Path(os.getenv("DB_PATH", str(DATA_DIR / "bot_logs.db")))
 SOUNDBOARD_DIR = ROOT_DIR / "soundboard"
 CACHE_DIR = ROOT_DIR / "audio_cache"
 

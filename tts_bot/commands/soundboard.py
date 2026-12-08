@@ -102,10 +102,12 @@ def register_soundboard_commands(bot, state):
         )
 
         if not name:
+            ctx.command_succeeded = False
             bot_logger.info("Command %soundboard rejected: No sound name provided")
             await ctx.send("Please provide a sound name. Usage: `%sb <sound_name>`")
             return
         if not ctx.author.voice:
+            ctx.command_succeeded = False
             bot_logger.info(f"Command %soundboard rejected: User {ctx.author.name} not in voice channel")
             await ctx.send("You are not connected to a voice channel.")
             return
@@ -113,16 +115,19 @@ def register_soundboard_commands(bot, state):
         if name in ("all", "seq"):
             duration_key, error = _parse_special_duration(name, option)
             if error:
+                ctx.command_succeeded = False
                 await ctx.send(error)
                 return
 
             real_sounds = soundboard_generator.get_real_sound_names()
             if not real_sounds:
+                ctx.command_succeeded = False
                 await ctx.send("No sounds available to generate from.")
                 return
 
             filepath, status_msg = await soundboard_generator.get_or_generate(name, duration_key, ctx)
             if not filepath:
+                ctx.command_succeeded = False
                 if not status_msg:
                     await ctx.send(f"Failed to generate {name} sound.")
                 return
@@ -130,6 +135,7 @@ def register_soundboard_commands(bot, state):
             try:
                 await _play_generated_sound(ctx, state, name, duration_key, filepath)
             except Exception as exc:
+                ctx.command_succeeded = False
                 bot_logger.error(f"Command %soundboard: Error playing '{name}' for {ctx.author.name}: {exc}")
                 await ctx.send(f"An error occurred: {exc}")
             return
@@ -137,11 +143,13 @@ def register_soundboard_commands(bot, state):
         try:
             available_sounds = soundboard_generator.get_real_sound_names()
         except Exception:
+            ctx.command_succeeded = False
             bot_logger.warning("Command %soundboard: Soundboard directory not found")
             await ctx.send("Soundboard directory not found.")
             return
 
         if name not in available_sounds:
+            ctx.command_succeeded = False
             bot_logger.info(f"Command %soundboard rejected: Invalid sound '{name}'")
             display_sounds = available_sounds + ["all", "seq"]
             await ctx.send(f"Invalid sound. Choose from: {_format_sound_choices(display_sounds)}")
@@ -163,6 +171,7 @@ def register_soundboard_commands(bot, state):
 
             bot_logger.info(f"Command %soundboard: Finished playing '{name}' for {ctx.author.name}")
         except Exception as exc:
+            ctx.command_succeeded = False
             bot_logger.error(f"Command %soundboard: Error playing '{name}' for {ctx.author.name}: {exc}")
             await ctx.send(f"An error occurred: {exc}")
 
@@ -184,6 +193,7 @@ def register_soundboard_commands(bot, state):
         )
 
         if not name:
+            ctx.command_succeeded = False
             bot_logger.info("Command %addsound rejected: No sound name provided")
             await ctx.send("Please provide a name for the sound. Usage: `%addsound <name> [url]`")
             return
@@ -191,16 +201,19 @@ def register_soundboard_commands(bot, state):
         settings.SOUNDBOARD_DIR.mkdir(parents=True, exist_ok=True)
         output_path = settings.SOUNDBOARD_DIR / f"{name}.opus"
         if output_path.exists():
+            ctx.command_succeeded = False
             bot_logger.info(f"Command %addsound rejected: Sound '{name}' already exists")
             await ctx.send(f"A sound with the name '{name}' already exists.")
             return
 
         if not has_attachment and not has_url:
+            ctx.command_succeeded = False
             bot_logger.info("Command %addsound rejected: No source provided")
             await ctx.send("Please either attach an audio file or provide a URL with your command.")
             return
 
         if has_attachment and has_url:
+            ctx.command_succeeded = False
             bot_logger.info("Command %addsound rejected: Both attachment and URL provided")
             await ctx.send("Please provide either an attachment or a URL, not both.")
             return
@@ -212,12 +225,14 @@ def register_soundboard_commands(bot, state):
             if has_attachment:
                 attachment = ctx.message.attachments[0]
                 if attachment.size > settings.MAX_ATTACHMENT_SIZE_MB * 1024 * 1024:
+                    ctx.command_succeeded = False
                     bot_logger.info(f"Command %addsound rejected: Attachment too large ({attachment.size} bytes)")
                     await ctx.send(f"File is too large. Please keep it under {settings.MAX_ATTACHMENT_SIZE_MB}MB.")
                     return
 
                 filename = attachment.filename.lower()
                 if not (filename.endswith(".mp3") or filename.endswith(".wav") or filename.endswith(".opus")):
+                    ctx.command_succeeded = False
                     bot_logger.info(f"Command %addsound rejected: Invalid file type '{filename}'")
                     await ctx.send("Invalid file type. Please upload .mp3, .wav, or .opus files only.")
                     return
@@ -228,6 +243,7 @@ def register_soundboard_commands(bot, state):
             else:
                 temp_path, filename = await download_sound_from_url(ctx, name, url, output_path)
                 if temp_path is None and filename is None:
+                    ctx.command_succeeded = False
                     return
 
             if filename.endswith(".opus"):
@@ -243,12 +259,14 @@ def register_soundboard_commands(bot, state):
             bot_logger.info("Command %addsound: Triggering regeneration of cached special sounds")
             asyncio.ensure_future(soundboard_generator.regenerate_all_cached())
         except subprocess.CalledProcessError as exc:
+            ctx.command_succeeded = False
             stderr = exc.stderr.decode() if exc.stderr else str(exc)
             bot_logger.error(f"Command %addsound: ffmpeg conversion error for '{name}': {stderr}")
             await ctx.send("Failed to convert the audio file to a compatible format.")
             if temp_path and os.path.exists(temp_path):
                 os.unlink(temp_path)
         except Exception as exc:
+            ctx.command_succeeded = False
             bot_logger.error(f"Command %addsound: Error processing '{name}': {exc}")
             await ctx.send("An error occurred while processing the file.")
             if temp_path and os.path.exists(temp_path):
@@ -266,6 +284,7 @@ def register_soundboard_commands(bot, state):
         try:
             available_sounds = soundboard_generator.get_real_sound_names()
         except Exception:
+            ctx.command_succeeded = False
             bot_logger.warning("Command %listsounds: Soundboard directory not found")
             await ctx.send("Soundboard directory not found.")
             return
@@ -290,12 +309,14 @@ def register_soundboard_commands(bot, state):
         )
 
         if not ctx.author.guild_permissions.administrator:
+            ctx.command_succeeded = False
             bot_logger.warning(f"Command %deletesound rejected: User {ctx.author.name} lacks admin permissions")
             await ctx.send("You need administrator permissions to delete sounds.")
             return
 
         sound_path = settings.SOUNDBOARD_DIR / f"{name}.opus"
         if not sound_path.exists():
+            ctx.command_succeeded = False
             bot_logger.info(f"Command %deletesound: Sound '{name}' not found")
             await ctx.send(f"Sound '{name}' not found.")
             return
@@ -307,5 +328,6 @@ def register_soundboard_commands(bot, state):
             bot_logger.info("Command %deletesound: Triggering regeneration of cached special sounds")
             asyncio.ensure_future(soundboard_generator.regenerate_all_cached())
         except Exception as exc:
+            ctx.command_succeeded = False
             bot_logger.error(f"Command %deletesound: Error deleting '{name}': {exc}")
             await ctx.send(f"An error occurred while deleting the sound: {exc}")

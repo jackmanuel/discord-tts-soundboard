@@ -12,6 +12,7 @@ from logger_config import bot_logger
 from . import settings
 from .audio import audio_worker
 from .commands import register_commands
+from .db import init_db
 from .events import register_events
 from .state import BotState
 from .storage import load_user_sounds
@@ -48,6 +49,7 @@ def create_bot(args):
 
     bot = commands.Bot(command_prefix="%", intents=intents, case_insensitive=True)
     state = BotState()
+    init_db()
 
     register_events(bot, state, args, initialize_tts, start_background_tasks)
     register_commands(bot, state, args)
