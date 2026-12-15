@@ -30,6 +30,12 @@ start_tts_bot.bat
 # Logs
 logs/
 
+# Generated images
+*.png
+
+# Incident reports
+docs/outage-*.md
+
 # Testing
 test_logging.py
 

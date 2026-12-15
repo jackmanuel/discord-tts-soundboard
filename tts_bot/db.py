@@ -43,7 +43,14 @@ CREATE TABLE IF NOT EXISTS voice_events (
     voice_channel_id   TEXT    NOT NULL,
     voice_channel_name TEXT    NOT NULL,
     event_type         TEXT    NOT NULL CHECK (event_type IN ('join', 'leave')),
-    sound_played       TEXT
+    sound_played       TEXT,
+    reconciled         INTEGER NOT NULL DEFAULT 0 CHECK (reconciled IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS bot_metadata (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_command_logs_timestamp ON command_logs (timestamp);
@@ -170,6 +177,7 @@ def insert_voice_event(
     voice_channel_name: str,
     event_type: str,
     sound_played: str | None,
+    reconciled: bool = False,
     db_path: Path | None = None,
 ) -> None:
     resolved_path = _resolve_db_path(db_path)
@@ -178,9 +186,9 @@ def insert_voice_event(
             """
             INSERT INTO voice_events (
                 timestamp, user_id, username, guild_id, guild_name,
-                voice_channel_id, voice_channel_name, event_type, sound_played
+                voice_channel_id, voice_channel_name, event_type, sound_played, reconciled
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 timestamp,
@@ -192,8 +200,161 @@ def insert_voice_event(
                 voice_channel_name,
                 event_type,
                 sound_played,
+                1 if reconciled else 0,
             ),
         )
+
+
+def set_metadata(
+    key: str,
+    value: str,
+    *,
+    updated_at: str | None = None,
+    db_path: Path | None = None,
+) -> None:
+    resolved_path = _resolve_db_path(db_path)
+    ts = updated_at or utc_now_iso()
+    with _connect(resolved_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO bot_metadata (key, value, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = excluded.updated_at
+            """,
+            (key, value, ts),
+        )
+
+
+def get_metadata(key: str, *, db_path: Path | None = None) -> str | None:
+    resolved_path = _resolve_db_path(db_path)
+    with _connect(resolved_path) as conn:
+        row = conn.execute(
+            "SELECT value FROM bot_metadata WHERE key = ?",
+            (key,),
+        ).fetchone()
+    return row[0] if row is not None else None
+
+
+def query_open_voice_sessions(*, db_path: Path | None = None) -> list[dict]:
+    """Return users whose chronologically latest voice_events row is a 'join'."""
+    resolved_path = _resolve_db_path(db_path)
+    with _connect(resolved_path) as conn:
+        rows = conn.execute(
+            """
+            WITH ranked AS (
+                SELECT
+                    user_id,
+                    username,
+                    guild_id,
+                    guild_name,
+                    voice_channel_id,
+                    voice_channel_name,
+                    event_type,
+                    timestamp,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY guild_id, user_id
+                        ORDER BY timestamp DESC, id DESC
+                    ) AS rn
+                FROM voice_events
+            )
+            SELECT
+                user_id,
+                username,
+                guild_id,
+                guild_name,
+                voice_channel_id,
+                voice_channel_name,
+                timestamp
+            FROM ranked
+            WHERE rn = 1 AND event_type = 'join'
+            """
+        ).fetchall()
+    return [
+        {
+            "user_id": row[0],
+            "username": row[1],
+            "guild_id": row[2],
+            "guild_name": row[3],
+            "voice_channel_id": row[4],
+            "voice_channel_name": row[5],
+            "timestamp": row[6],
+        }
+        for row in rows
+    ]
+
+
+def reconcile_voice_states(
+    current_voice_members: list[dict],
+    *,
+    leave_timestamp: str,
+    join_timestamp: str,
+    db_path: Path | None = None,
+) -> tuple[int, int]:
+    """Diff open DB voice sessions against live voice channel members and insert reconciled rows."""
+    resolved_path = _resolve_db_path(db_path)
+    open_sessions = {
+        (row["guild_id"], row["user_id"]): row
+        for row in query_open_voice_sessions(db_path=resolved_path)
+    }
+    current_map = {
+        (row["guild_id"], row["user_id"]): row
+        for row in current_voice_members
+    }
+
+    leaves_inserted = 0
+    joins_inserted = 0
+
+    with _connect(resolved_path) as conn:
+        for key, open_row in open_sessions.items():
+            live_row = current_map.get(key)
+            if live_row is None or live_row["voice_channel_id"] != open_row["voice_channel_id"]:
+                effective_leave_ts = max(leave_timestamp, open_row["timestamp"])
+                conn.execute(
+                    """
+                    INSERT INTO voice_events (
+                        timestamp, user_id, username, guild_id, guild_name,
+                        voice_channel_id, voice_channel_name, event_type, sound_played, reconciled
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'leave', NULL, 1)
+                    """,
+                    (
+                        effective_leave_ts,
+                        open_row["user_id"],
+                        open_row["username"],
+                        open_row["guild_id"],
+                        open_row["guild_name"],
+                        open_row["voice_channel_id"],
+                        open_row["voice_channel_name"],
+                    ),
+                )
+                leaves_inserted += 1
+
+        for key, live_row in current_map.items():
+            open_row = open_sessions.get(key)
+            if open_row is None or open_row["voice_channel_id"] != live_row["voice_channel_id"]:
+                conn.execute(
+                    """
+                    INSERT INTO voice_events (
+                        timestamp, user_id, username, guild_id, guild_name,
+                        voice_channel_id, voice_channel_name, event_type, sound_played, reconciled
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'join', NULL, 1)
+                    """,
+                    (
+                        join_timestamp,
+                        live_row["user_id"],
+                        live_row["username"],
+                        live_row["guild_id"],
+                        live_row["guild_name"],
+                        live_row["voice_channel_id"],
+                        live_row["voice_channel_name"],
+                    ),
+                )
+                joins_inserted += 1
+
+    return leaves_inserted, joins_inserted
 
 
 async def log_command(
@@ -236,6 +397,7 @@ async def log_voice_event(
     event_type: str,
     sound_played: str | None = None,
     timestamp: str | None = None,
+    reconciled: bool = False,
     db_path: Path | None = None,
 ) -> None:
     try:
@@ -251,10 +413,61 @@ async def log_voice_event(
             voice_channel_name=channel.name,
             event_type=event_type,
             sound_played=sound_played,
+            reconciled=reconciled,
             db_path=db_path,
         )
     except Exception as exc:
         bot_logger.error(f"Failed to log voice event to SQLite: {exc}")
+
+
+async def record_heartbeat(
+    *,
+    timestamp: str | None = None,
+    db_path: Path | None = None,
+) -> None:
+    try:
+        ts = timestamp or utc_now_iso()
+        await asyncio.to_thread(
+            set_metadata,
+            "last_seen_online",
+            ts,
+            updated_at=ts,
+            db_path=db_path,
+        )
+    except Exception as exc:
+        bot_logger.error(f"Failed to record bot heartbeat to SQLite: {exc}")
+
+
+async def get_last_seen_online(*, db_path: Path | None = None) -> str | None:
+    try:
+        return await asyncio.to_thread(
+            get_metadata,
+            "last_seen_online",
+            db_path=db_path,
+        )
+    except Exception as exc:
+        bot_logger.error(f"Failed to read last_seen_online from SQLite: {exc}")
+        return None
+
+
+async def reconcile_voice_states_async(
+    current_voice_members: list[dict],
+    *,
+    leave_timestamp: str,
+    join_timestamp: str,
+    db_path: Path | None = None,
+) -> tuple[int, int]:
+    try:
+        return await asyncio.to_thread(
+            reconcile_voice_states,
+            current_voice_members,
+            leave_timestamp=leave_timestamp,
+            join_timestamp=join_timestamp,
+            db_path=db_path,
+        )
+    except Exception as exc:
+        bot_logger.error(f"Failed to reconcile voice states in SQLite: {exc}")
+        return 0, 0
 
 
 def query_top_sounds(

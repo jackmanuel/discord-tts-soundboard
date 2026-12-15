@@ -1,4 +1,5 @@
 import argparse
+import asyncio
 import logging
 import logging.handlers
 
@@ -12,7 +13,7 @@ from logger_config import bot_logger
 from . import settings
 from .audio import audio_worker
 from .commands import register_commands
-from .db import init_db
+from .db import init_db, record_heartbeat
 from .events import register_events
 from .state import BotState
 from .storage import load_user_sounds
@@ -76,8 +77,16 @@ async def initialize_tts(state, args):
         args.no_tts = True
 
 
+async def heartbeat_worker(bot, state):
+    while not bot.is_closed():
+        if bot.is_ready() and state.last_disconnect_at is None:
+            await record_heartbeat()
+        await asyncio.sleep(settings.HEARTBEAT_INTERVAL_SECONDS)
+
+
 def start_background_tasks(bot, state):
     settings.CACHE_DIR.mkdir(parents=True, exist_ok=True)
     settings.DATA_DIR.mkdir(parents=True, exist_ok=True)
     state.user_sounds = load_user_sounds()
     bot.loop.create_task(audio_worker(state))
+    state.heartbeat_task = bot.loop.create_task(heartbeat_worker(bot, state))
