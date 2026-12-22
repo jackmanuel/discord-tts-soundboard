@@ -6,7 +6,6 @@ import logging.handlers
 import discord
 from discord.ext import commands
 from dotenv import load_dotenv
-from kokoro import KPipeline
 
 from logger_config import bot_logger
 
@@ -58,6 +57,12 @@ def create_bot(args):
     return bot, settings
 
 
+def _load_kokoro_pipeline(lang_code):
+    from kokoro import KPipeline
+
+    return KPipeline(lang_code=lang_code, repo_id=settings.TTS_REPO_ID)
+
+
 async def initialize_tts(state, args):
     if args.no_tts:
         bot_logger.info("Running without TTS (no-tts mode enabled)")
@@ -69,7 +74,7 @@ async def initialize_tts(state, args):
         if settings.TTS_ACCENT and "gb" in settings.TTS_ACCENT.lower():
             lang_code = "b"
 
-        state.pipeline = KPipeline(lang_code=lang_code, repo_id=settings.TTS_REPO_ID)
+        state.pipeline = await asyncio.to_thread(_load_kokoro_pipeline, lang_code)
         bot_logger.info(f"Kokoro TTS pipeline initialized (lang={lang_code}).")
     except Exception as exc:
         bot_logger.error(f"Failed to initialize Kokoro TTS: {exc}")
@@ -84,9 +89,10 @@ async def heartbeat_worker(bot, state):
         await asyncio.sleep(settings.HEARTBEAT_INTERVAL_SECONDS)
 
 
-def start_background_tasks(bot, state):
-    settings.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+def start_background_tasks(bot, state, args=None):
     settings.DATA_DIR.mkdir(parents=True, exist_ok=True)
     state.user_sounds = load_user_sounds()
-    bot.loop.create_task(audio_worker(state))
+    if not (args and args.no_tts):
+        settings.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        bot.loop.create_task(audio_worker(state))
     state.heartbeat_task = bot.loop.create_task(heartbeat_worker(bot, state))

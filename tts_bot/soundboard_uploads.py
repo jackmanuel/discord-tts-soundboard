@@ -4,8 +4,6 @@ import os
 import shutil
 import tempfile
 
-import requests
-
 import soundboard_generator
 from logger_config import bot_logger
 
@@ -91,6 +89,8 @@ async def _report_ytdlp_error(status_msg, name, url, process, stderr, combined_o
 
 
 async def _download_direct_file(ctx, name, url):
+    import requests
+
     url_lower = url.lower()
     if url_lower.endswith(".wav"):
         filename = "temp.wav"

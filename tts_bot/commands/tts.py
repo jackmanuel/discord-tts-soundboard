@@ -2,12 +2,17 @@ import os
 import asyncio
 
 import discord
-import requests
 
 from logger_config import bot_logger
 
 from ..audio import ensure_voice_connected
-from ..llm import LLMConfigurationError, ask_llm, check_llm_status, describe_llm_config
+from ..llm import (
+    LLMConfigurationError,
+    LLMRequestError,
+    ask_llm,
+    check_llm_status,
+    describe_llm_config,
+)
 from ..storage import load_system_prompt, load_user_map
 
 
@@ -47,7 +52,7 @@ def register_tts_commands(bot, state, args):
             ctx.command_succeeded = False
             lines[-1] = f"Endpoint check: configuration error ({exc})"
             await status_message.edit(content="\n".join(lines))
-        except requests.exceptions.RequestException as exc:
+        except LLMRequestError as exc:
             ctx.command_succeeded = False
             lines[-1] = f"Endpoint check: failed ({exc})"
             await status_message.edit(content="\n".join(lines))
@@ -95,7 +100,7 @@ def register_tts_commands(bot, state, args):
         except LLMConfigurationError as exc:
             ctx.command_succeeded = False
             await ctx.send(f"LLM configuration error: {exc}")
-        except requests.exceptions.RequestException as exc:
+        except LLMRequestError as exc:
             ctx.command_succeeded = False
             await ctx.send(f"Error contacting LLM API: {exc}")
         except Exception as exc:

@@ -4,8 +4,6 @@ import hashlib
 from pathlib import Path
 
 import discord
-import numpy as np
-import soundfile as sf
 
 from logger_config import bot_logger
 
@@ -85,6 +83,9 @@ def fetch_and_cache_audio(text, output_filename: Path, state):
 
     if state.pipeline is None:
         raise Exception("Kokoro pipeline not initialized")
+
+    import numpy as np
+    import soundfile as sf
 
     try:
         generator = state.pipeline(text, voice=settings.TTS_VOICE, speed=settings.TTS_SPEED)

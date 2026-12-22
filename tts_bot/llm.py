@@ -1,5 +1,3 @@
-import requests
-
 from . import settings
 
 
@@ -7,7 +5,13 @@ class LLMConfigurationError(Exception):
     pass
 
 
+class LLMRequestError(Exception):
+    pass
+
+
 def _post_chat_completion(url, headers, model, messages, extra_payload=None):
+    import requests
+
     payload = {
         "model": model,
         "messages": messages,
@@ -15,13 +19,16 @@ def _post_chat_completion(url, headers, model, messages, extra_payload=None):
     if extra_payload:
         payload.update(extra_payload)
 
-    response = requests.post(
-        url=url,
-        headers=headers,
-        json=payload,
-        timeout=settings.LLM_TIMEOUT_SECONDS,
-    )
-    response.raise_for_status()
+    try:
+        response = requests.post(
+            url=url,
+            headers=headers,
+            json=payload,
+            timeout=settings.LLM_TIMEOUT_SECONDS,
+        )
+        response.raise_for_status()
+    except requests.exceptions.RequestException as exc:
+        raise LLMRequestError(str(exc)) from exc
     return response.json()["choices"][0]["message"]["content"]
 
 

@@ -60,7 +60,7 @@ def register_events(bot, state, args, initialize_tts, start_background_tasks):
 
         if not state.initialized:
             await initialize_tts(state, args)
-            start_background_tasks(bot, state)
+            start_background_tasks(bot, state, args)
             state.initialized = True
 
     @bot.event
